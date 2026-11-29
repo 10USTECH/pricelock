@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import https from 'node:https';
 import process from 'node:process';
-import { flagValue, UsageError, readBodyBounded, responseError, writeFileAtomic } from '../lib/guards.mjs';
+import { flagValue, UsageError, readBodyBounded, responseError, writeFileAtomic, sameFile } from '../lib/guards.mjs';
 import { squareToFeed, withFetchedAt } from '../lib/square.mjs';
 import { parseJsonStrict } from '../lib/jsonld.mjs';
 
@@ -35,6 +35,11 @@ try {
   INPUT    = flagValue(args, '--input', null);
   OUT      = flagValue(args, '--out', null);
 } catch (e) { if (e instanceof UsageError) usage(e.message); throw e; }
+// --out must not be the --input file by any route (same path, an alias, a symbolic or hard
+// link): writing the feed would replace the saved Square response it was made from — the
+// one record of what Square returned (audit 2026-11-29 P07). Same test as bake-prices
+// --snapshot (lib/guards.mjs sameFile).
+if (INPUT && OUT && sameFile(OUT, INPUT)) usage(`--out ${OUT} is the same file as the --input ${INPUT} — refusing: writing the feed would replace the saved Square response. Pick a separate file.`);
 if (!LOCATION) usage('--location <SQUARE_LOCATION_ID> is required');
 if (!/^[A-Z0-9]{8,}$/.test(LOCATION)) usage('--location does not look like a Square location id');
 const SANDBOX = args.includes('--sandbox');

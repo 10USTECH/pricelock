@@ -63,7 +63,8 @@ import {
   assertPublicHost, guardedLookup, responseError, readBodyBounded, writeFileAtomic, listHtml, assertSnapshotTarget,
   centsToText, textToCents, formatPrice,
 } from '../lib/guards.mjs';
-import { parseStrict, parseJsonStrict, objects, hasType, singleOffer, ldBlocks, PRICE_KEYS, PRICE_FACT_KEYS, looksLikeMenuItem, decodeCharRefs, assertPlainSchemaOrg, inertRanges, inertAt } from '../lib/jsonld.mjs';
+import { parseStrict, parseJsonStrict, objects, hasType, singleOffer, ldBlocks, PRICE_KEYS, PRICE_FACT_KEYS, looksLikeMenuItem, decodeCharRefs, assertPlainSchemaOrg } from '../lib/jsonld.mjs';
+import { scanHtml, attr } from '../lib/html.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_SRC      = path.join(ROOT, 'demo', 'catalog.json');
@@ -240,25 +241,43 @@ function priceForId(cat, id, where) {
 // preserving the surrounding markup byte-for-byte when nothing needs to change. A price
 // written with a thousands separator ($1,000.00) is read, and written back with one.
 const RE_VISIBLE = /(<h2 class="cat-title">([^<]+)<\/h2>)|((<h3 class="item-name"[^>]*>([^<]+)<\/h3>)(\s*)<div class="item-price"([^>]*)>\$([0-9]{1,3}(?:,[0-9]{3})+\.[0-9]{2}|[0-9]+\.[0-9]{2})<\/div>)/g;
-function tVisible(html, cat, seen, f, inert, unknown) {
+//
+// The row PATTERN only proposes candidates. Each one must be real markup as lib/html.mjs (the
+// reader check-parity uses too) reads it: the <h3> and the <div> must be start tags a browser
+// builds, ending where the pattern says they end — not text inside another attribute's value,
+// a comment or a raw-text body (audit 2026-11-29 P01). The anchor is read from the div's
+// PARSED attributes: any quoting, any case; a duplicated one is refused. When the baker
+// writes the anchor it replaces that attribute's exact source span with data-sq-item="…", so
+// the node never ends up with two. And every live element carrying data-sq-item must be one
+// of these rows: an anchor the baker does not read is refused, not left unchecked.
+const DIV_OPEN = '<div class="item-price"';
+function tVisible(html, cat, seen, f, scan, unknown) {
+  const live = new Map(scan.tags.map(t => [t.start, t]));
+  const read = new Set();                                         // start offsets of the price divs read
   let section = null;
-  return html.replace(RE_VISIBLE, (m, h2, secName, _blk, h3, name, gap, attrs, price, offset) => {
-    const where = inertAt(inert, offset);
-    if (h2) { if (!where) section = secName.trim(); return m; }
+  const out = html.replace(RE_VISIBLE, (m, h2, secName, _blk, h3, name, gap, attrs, price, offset) => {
+    const at = `${f}:${lineAt(html, offset)}`;
+    if (h2) { const t = live.get(offset); if (t && !t.inTemplate) section = secName.trim(); return m; }
+    const h3Tag = live.get(offset);
+    const divAt = offset + h3.length + gap.length;
+    const div = live.get(divAt);
+    const where = scan.inertAt(offset) || (h3Tag && h3Tag.inTemplate ? { kind: '<template>' } : null);
     // A price node inside a comment, <template>, … is not published content: baking and
     // counting it would let an inert copy of the menu stand in for the live one (F5).
-    if (where) die(`${f}:${lineAt(html, offset)}: price node "${name}" is inside ${where.kind} — a browser does not render it; remove it or make it live`);
-    const cur = textToCents(price);
-    const anchors = attrs.match(/data-sq-item\b/gi) || [];     // attribute names are case-insensitive (F3)
-    const exact = attrs.match(/data-sq-item="([^"]*)"/g) || [];
-    // A node that carries data-sq-item in a form other than exactly data-sq-item="…" (single
-    // quotes, unquoted, or twice) would end up with two anchors, and the browser keeps the
-    // FIRST — not the one this run wrote. The count is case-insensitive (DATA-SQ-ITEM is the
-    // same attribute to a browser); the accepted form is lowercase only. Refuse rather than emit it.
-    if (anchors.length !== exact.length || anchors.length > 1) {
-      die(`visible "${name}": data-sq-item must appear exactly once as data-sq-item="…" (got: ${attrs.trim()})`);
+    if (where) die(`${at}: price node "${name}" is inside ${where.kind} — a browser does not render it; remove it or make it live`);
+    if (!h3Tag || !div || h3Tag.end !== offset + h3.indexOf('>') + 1 || div.end !== divAt + DIV_OPEN.length + attrs.length + 1) {
+      die(`${at}: "${name.trim()}" looks like a price row, but a browser does not build it as one (it sits inside an attribute value, or its tags do not end where the row pattern ends them) — refusing to bake or count it`);
     }
-    let id = (attrs.match(/data-sq-item="([^"]+)"/) || [])[1];
+    read.add(div.start);
+    const cur = textToCents(price);
+    // The baker writes only the canonical form. An anchor in any other form (single quotes,
+    // unquoted, upper case) or twice is refused, as before v1.9.0 (F3/F4): the reader now
+    // FINDS it, so it can no longer slip past as "no anchor here".
+    const anchor = div.attrs.find(x => x.name === 'data-sq-item');
+    if (div.dupes.has('data-sq-item') || (anchor && html.slice(anchor.start, anchor.end) !== `data-sq-item="${anchor.value}"`)) {
+      die(`${at}: visible "${name}": data-sq-item must appear exactly once as data-sq-item="…" (got: ${attrs.trim()})`);
+    }
+    const id = attr(div, 'data-sq-item');
     let rec;
     if (id && isId(id)) { rec = { id, price: priceForId(cat, id, `visible "${name}"`) }; }
     else {
@@ -271,11 +290,18 @@ function tVisible(html, cat, seen, f, inert, unknown) {
       }
     }
     seen.add(rec.id);
-    const newAttrs = /data-sq-item="/.test(attrs)
-      ? attrs.replace(/data-sq-item="[^"]*"/, `data-sq-item="${rec.id}"`)
+    const attrsAt = divAt + DIV_OPEN.length;
+    const a = div.attrs.find(x => x.name === 'data-sq-item');
+    const newAttrs = a
+      ? attrs.slice(0, a.start - attrsAt) + `data-sq-item="${rec.id}"` + attrs.slice(a.end - attrsAt)
       : `${attrs} data-sq-item="${rec.id}"`;
-    return `${h3}${gap}<div class="item-price"${newAttrs}>$${formatPrice(rec.price, price.includes(','))}</div>`;
+    return `${h3}${gap}${DIV_OPEN}${newAttrs}>$${formatPrice(rec.price, price.includes(','))}</div>`;
   });
+  for (const t of scan.tags) {
+    if (read.has(t.start) || !t.attrs.some(x => x.name === 'data-sq-item')) continue;
+    die(`${f}:${lineAt(html, t.start)}: <${t.name}> carries data-sq-item but is not a price row the baker reads (<h3 class="item-name">…</h3><div class="item-price">$N.NN</div>) — an anchor nothing bakes is refused`);
+  }
+  return out;
 }
 
 // JSON-LD (lib/jsonld.mjs): every ld+json block is PARSED, not pattern-matched. Each
@@ -297,10 +323,10 @@ const RE_MENUITEM_TEXT = /"@type"\s*:\s*"(?:[^"]*[/:#])?MenuItem"/g;
 const lineAt = (s, idx) => s.slice(0, idx).split('\n').length;
 
 function tJsonLd(html, f, cat, seen, unreadLines, unknown) {
-  const blocks = ldBlocks(html);
-  const inert = inertRanges(html);
+  let blocks;
+  try { blocks = ldBlocks(html); } catch (e) { die(`${f}: ${e.message}`); }
   for (const b of blocks) {
-    const where = inertAt(inert, b.outerStart);
+    const where = b.inert ? { kind: b.inert } : null;
     if (where) die(`${f}:${lineAt(html, b.outerStart)}: an ld+json block is inside ${where.kind} — a browser does not render it; remove it or make it live`);
   }
   // MenuItem text outside any ld+json block is not structured data: refuse to bake it.
@@ -456,7 +482,9 @@ for (const f of htmlFiles) {
   const p = path.join(SITE, f);
   const before = fs.readFileSync(p, 'utf8');
   const unknown = [];   // priced menu rows / MenuItems the catalog does not price (G4)
-  let after = tVisible(before, cat, seen, f, inertRanges(before), unknown);
+  let scan;
+  try { scan = scanHtml(before); } catch (e) { die(`${f}: ${e.message}`); }
+  let after = tVisible(before, cat, seen, f, scan, unknown);
   const ldUnread = [];
   after = tJsonLd(after, f, cat, seen, ldUnread, unknown);
   for (const u of unknown) {

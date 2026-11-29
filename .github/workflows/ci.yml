@@ -15,8 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 18.17.0 is the engines floor (fs.readdirSync recursive); keep it pinned, not 18.x.
-        node-version: ['18.17.0', '20', '22']
+        # 22.0.0 is the engines floor; keep it pinned, not 22.x, so the floor itself is tested.
+        # 18 (EOL 2025-04-30) and 20 (EOL 2026-04-30) were dropped in v1.9.0: neither gets
+        # security fixes (nodejs/Release schedule.json; 20's last release was 20.20.2,
+        # 2026-03-24). Supported lines as of 2026-11-29: 22 and 24 (maintenance LTS, to
+        # 2027-04-30 / 2028-04-30) and 26 (active LTS since 2026-10-28).
+        node-version: ['22.0.0', '22', '24', '26']
     steps:
       # Third-party actions are pinned to a commit SHA, not a floating tag: a tag can be
       # moved to different code, a SHA cannot. The comment records which release it is.
@@ -35,3 +39,20 @@ jobs:
       - run: node --test
       # No dependencies; package-lock.json exists so this can run at all.
       - run: npm audit --omit=dev
+
+  # Dev-only: pricelock's tag reader (lib/html.mjs) against parse5, a full HTML parser, on
+  # every fixture page and the adversarial cases (differential/parse5.mjs). This is the one
+  # job that installs anything: parse5 + entities, exact versions and integrity hashes from
+  # package-lock.json, install scripts disabled. The runtime and `node --test` stay
+  # zero-dependency.
+  differential:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm run test:differential

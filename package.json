@@ -1,6 +1,6 @@
 {
   "name": "pricelock",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Reference implementation: write catalog prices into a static site's HTML, keyed by catalog item id, with a committed snapshot and an offline three-way consistency check.",
   "type": "module",
   "license": "MIT",
@@ -11,10 +11,11 @@
   "scripts": {
     "bake": "node bin/bake-prices.mjs --write",
     "check": "node bin/bake-prices.mjs --check",
-    "test": "node --test"
+    "test": "node --test",
+    "test:differential": "node --test differential/parse5.mjs"
   },
   "engines": {
-    "node": ">=18.17.0"
+    "node": ">=22.0.0"
   },
   "repository": {
     "type": "git",
@@ -27,5 +28,8 @@
     "pricing",
     "json-ld",
     "build-time"
-  ]
+  ],
+  "devDependencies": {
+    "parse5": "8.1.1"
+  }
 }

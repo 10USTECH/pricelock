@@ -8,17 +8,19 @@ a gate; this page says which is which.
 
 | Check | Locally | CI (every push and PR) | Required before `main` changes |
 |---|---|---|---|
-| `bake-prices --check` — the committed tree matches the catalog; no unread price-like markup (strict) | if you run it | yes, Node 18.17.0 / 20 / 22 | **yes** (status checks `parity (…)`) |
+| `bake-prices --check` — the committed tree matches the catalog; no unread price-like markup (strict) | if you run it | yes, Node 22.0.0 / 22 / 24 / 26 | **yes** (status checks `parity (…)`) |
 | `node --test` — parity (visible == JSON-LD == snapshot, incl. currency) and every regression suite | if you run it | yes, same matrix | **yes** |
 | `npm audit --omit=dev` | if you run it | yes | **yes** (same job) |
+| `npm run test:differential` — the tag reader agrees with parse5 on every fixture and adversarial case (dev-only dependency) | after `npm ci` | yes, job `differential` | only if the owner adds it to the ruleset |
 | `bake-prices --write` | yes — this is the only place prices change | never (CI does not write) | — |
 
 Nothing runs automatically on your machine: there is no pre-commit hook.
 
 ## The release gate
 
-There are no tags, GitHub releases or npm package. Consumers use `main`; **a merge to `main`
-is the release.** The `main` ruleset (active, default branch) requires:
+There are no GitHub releases and no npm package. **A merge to `main` is the release.** From
+v1.9.0 each release is also tagged (`vX.Y.Z`) by the owner after the merge; consumers should
+pin a tag or a commit SHA, not `main`. The `main` ruleset (active, default branch) requires:
 
 - a pull request (no direct push), with the three required status checks above passing on
   an up-to-date branch, reported by the GitHub Actions app — another app or a manual status
@@ -63,9 +65,16 @@ on the page), on every `.html` file under `--site` (not reached through any symb
   price, currency or identifier into them;
 - no managed price node or ld+json block sits inside an HTML comment, `<template>`,
   `<noscript>`, `<textarea>`, `<title>`, `<style>`, `<xmp>`, `<iframe>`, `<noembed>`,
-  `<noframes>` or a non-JSON-LD `<script>` (found by a forward pattern scan; a hit is refused);
-- a visible anchor is exactly one lowercase `data-sq-item="…"`; any other casing or a second
-  copy is refused, so the id the baker read is the id a browser keeps;
+  `<noframes>` or a non-JSON-LD `<script>` (found by the start-tag reader in `lib/html.mjs`,
+  incl. script escape states; a hit is refused);
+- every visible anchor is an ATTRIBUTE of a live element, read by that reader — never text
+  inside another attribute value, a comment or a raw-text body; each ld+json block the
+  pattern finds is one the reader confirms as a live `<script>` (v1.9, P01);
+- a visible anchor is exactly one lowercase `data-sq-item="…"` in the baker; any other
+  casing or quoting, or a second copy, is refused, so the id the baker read is the id a
+  browser keeps; `check-parity` reads every form and refuses a duplicate;
+- an anchored node's whole text is one price, `$N.NN` with whitespace around it, then its
+  own end tag (v1.9, P05: `$12.009` was read as `12.00`);
 - every node `@type` in every ld+json block is a schema.org type (`Term`, `schema:Term` or
   `http(s)://schema.org/Term`), so a managed MenuItem or Offer is schema.org's, not a
   same-named type from another vocabulary; a block with no `@context` is still read;
@@ -98,9 +107,11 @@ on the page), on every `.html` file under `--site` (not reached through any symb
   the one on the command line and the one in the feed. It does not ask the POS which
   location a feed came from.
 - **One parser reads every surface.** The baker, `check-parity` and the tests share
-  `lib/jsonld.mjs` and `lib/extract.mjs`. A defect there is common to all three: they would
-  agree with each other and be wrong together. The suites pin known cases; no second,
-  independent implementation cross-checks them.
+  `lib/html.mjs`, `lib/jsonld.mjs` and `lib/extract.mjs`. A defect there is common to all
+  three: they would agree with each other and be wrong together. Since v1.9 the HTML side
+  has one independent cross-check — `differential/parse5.mjs` compares the anchors and
+  ld+json blocks with parse5 on the fixtures and listed adversarial cases — but only on
+  those inputs, and only where it runs (it needs `npm ci`). The JSON-LD parser has none.
 - **The deployed site.** Every check reads a tree on disk. Nothing here fetches the published
   pages or compares them with the tree that passed (see "Your own site's deploy" above).
 
@@ -119,10 +130,14 @@ on the page), on every `.html` file under `--site` (not reached through any symb
   JSON-LD entry somewhere under the demo site. `bin/check-parity.mjs` is per page by default
   (the ids a page shows are the ids its JSON-LD describes); `--site-wide` turns that off.
   Neither checks unanchored prices or the catalog — that is `bake-prices --check`.
-- **HTML is matched by pattern, not parsed.** The visible node must be the documented markup
-  (attribute order matters; other forms are refused, not mis-priced). The ld+json script
-  boundary is found by pattern, with the `type` decoded as a browser decodes it. Inert
-  regions are found by a pattern scan too; content hidden by the `hidden` attribute, CSS, a
+- **HTML is tokenized, not tree-built.** Since v1.9 anchors and `<script>` elements are read
+  by a start-tag reader (`lib/html.mjs`) that follows the tokenizer: attribute quoting,
+  comments, raw-text bodies, script escape states, `<template>`. The baker's row pattern
+  still decides which markup is a price row (attribute order matters; other forms are
+  refused, not mis-priced), and every row it proposes must be live start tags. Not
+  modelled: tree construction — foreign content (inside inline `<svg>`/`<math>`, `<style>`
+  and `<title>` are markup, not raw text; this reader treats them as raw text), and
+  parser repairs that move or drop nodes. Content hidden by the `hidden` attribute, CSS, a
   closed `<details>` or script is treated as live.
 - **An anchored id is trusted.** The baker prices an anchored node by its id and does not
   compare the name shown beside it with the catalog name for that id. A row hand-anchored
