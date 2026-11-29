@@ -11,7 +11,8 @@
   "scripts": {
     "bake": "node bin/bake-prices.mjs --write",
     "check": "node bin/bake-prices.mjs --check",
-    "test": "node --test"
+    "test": "node --test",
+    "test:differential": "node --test differential/parse5.mjs"
   },
   "engines": {
     "node": ">=18.17.0"
@@ -27,5 +28,8 @@
     "pricing",
     "json-ld",
     "build-time"
-  ]
+  ],
+  "devDependencies": {
+    "parse5": "8.1.1"
+  }
 }
