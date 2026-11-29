@@ -1,6 +1,6 @@
 {
   "name": "pricelock",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Reference implementation: write catalog prices into a static site's HTML, keyed by catalog item id, with a committed snapshot and an offline three-way consistency check.",
   "type": "module",
   "license": "MIT",
@@ -15,7 +15,7 @@
     "test:differential": "node --test differential/parse5.mjs"
   },
   "engines": {
-    "node": ">=18.17.0"
+    "node": ">=22.0.0"
   },
   "repository": {
     "type": "git",
