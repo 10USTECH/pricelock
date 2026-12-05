@@ -110,8 +110,11 @@ on the page), on every `.html` file under `--site` (not reached through any symb
   `lib/html.mjs`, `lib/jsonld.mjs` and `lib/extract.mjs`. A defect there is common to all
   three: they would agree with each other and be wrong together. Since v1.9 the HTML side
   has one independent cross-check — `differential/parse5.mjs` compares the anchors and
-  ld+json blocks with parse5 on the fixtures and listed adversarial cases — but only on
-  those inputs, and only where it runs (it needs `npm ci`). The JSON-LD parser has none.
+  ld+json blocks with parse5 on the fixtures and listed adversarial cases, and since v1.9.1
+  the start tags it finds after every script body of up to 6 tokens (one small alphabet) —
+  but only on those inputs, and only where it runs (it needs `npm ci`). The list alone
+  passed on v1.9.0 while the reader mis-ended a script containing `<!--<!-->`
+  (`docs/AUDIT-2026-12-05.md`). The JSON-LD parser has none.
 - **The deployed site.** Every check reads a tree on disk. Nothing here fetches the published
   pages or compares them with the tree that passed (see "Your own site's deploy" above).
 
