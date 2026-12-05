@@ -447,7 +447,7 @@ function unreadPrices(html) {
   for (const k of ldBlocks(html).reverse()) masked = masked.slice(0, k.start) + blank(masked.slice(k.start, k.end)) + masked.slice(k.end);
   masked = masked.replace(RE_VISIBLE, blank);
   // decode references line by line so a decoded "\n" can never shift a reported line number
-  masked = masked.split('\n').map(l => decodeCharRefs(l).replace(/[\r\n]/g, ' ')).join('\n');
+  masked = masked.split('\n').map(l => decodeCharRefs(l, { anyCase: true }).replace(/[\r\n]/g, ' ')).join('\n');
   const hits = [];
   for (const re of VISIBLE_PRICE_PATTERNS) {
     re.lastIndex = 0;
