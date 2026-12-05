@@ -23,7 +23,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'parse5';
+import { parse, Tokenizer, TokenizerMode } from 'parse5';
+import { scanHtml } from '../lib/html.mjs';
 import { visiblePrices } from '../lib/extract.mjs';
 import { ldBlocks } from '../lib/jsonld.mjs';
 
@@ -57,7 +58,8 @@ function domLdBlocks(html) {
   const out = [];
   for (const el of elements(parse(html))) {
     if (el.nodeName !== 'script') continue;
-    const type = (attrOf(el, 'type') ?? '').replace(/^[\s ]+|[\s ]+$/g, '').split(';')[0].trim().toLowerCase();
+    // ASCII whitespace only, as HTML trims it — not \s, which would share pricelock's old blind spot (E02).
+    const type = (attrOf(el, 'type') ?? '').split(';')[0].replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase();
     if (type !== 'application/ld+json') continue;
     out.push((el.childNodes || []).map(t => t.value).join(''));
   }
@@ -145,6 +147,13 @@ const CASES = [
   ['ld+json inside an attribute', `<div title='${LDB}'></div>`, 'refuse'],
   ['ld+json body with "<!--<script>"', `<script type="application/ld+json">{"d":"<!--<script>"}</script><p>x</p></script>`, 'refuse'],
   ['ld+json in a comment', `<!--${LDB}-->`, 'refuse'],
+  // audit 2026-12-05
+  ['script escape: "<!-->" ends it, the row after is live (E01)', `<script><!--<!--><script></script><div data-sq-item="${ID}">$12.00</div>`, 'accept'],
+  ['script double escape: "<!-->" ends it (E01)', `<script><!--<script><!--></script><div data-sq-item="${ID}">$12.00</div>`, 'accept'],
+  ['a row hidden from the nested scan by a quote (E01)', `<script><a title='<!--<!--><script></script><div data-sq-item="${ID}">$12.00</div>'></script>`, 'accept'],
+  ['type padded with &Tab; / &NewLine; (E02)', LDB.replace('application/ld+json', '&NewLine;application/ld+json&Tab;'), 'accept'],
+  ['type with &PLUS; (E02)', LDB.replace('application/ld+json', 'application/ld&PLUS;json'), 'refuse'],
+  ['type padded with &nbsp; (E02)', LDB.replace('application/ld+json', '&nbsp;application/ld+json'), 'refuse'],
 ];
 for (const [name, html, want] of CASES) {
   test(`adversarial: ${name} — pricelock ${want}s, and never disagrees with parse5`, () => {
@@ -170,3 +179,63 @@ test('negative control: the comparator reports the v1.8.0 extractor on the P01 c
     `<div data-sq-item='${ID}'>$12.00</div>`,
   ]) assert.notEqual(compare(html, v180VisiblePrices), null, html);
 });
+
+// ── every short script body (audit 2026-12-05, E01) ──────────────────────────
+// The cases above are a list, and a list only holds what someone thought of: v1.9.0 passed
+// all of them and still lost track of a script that contained "<!--<!-->". So this part does
+// not sample. It builds EVERY script body of up to DEPTH tokens from the alphabet below and
+// compares the start tags pricelock's reader finds (offset + name) with the ones parse5's
+// tokenizer emits, switching it to script data after a <script> start tag as the tree
+// builder does. A body pricelock refuses to read is skipped (stricter is allowed).
+// DEPTH 6 is about 600,000 bodies; PRICELOCK_ENUM_DEPTH=7 checks about 5.4 million.
+const TOKENS = ['<!--', '-->', '<script>', '</script>', '>', '-', '!', '<', '<p>'];
+const DEPTH = Number(process.env.PRICELOCK_ENUM_DEPTH || 6);
+function parse5StartTags(html) {
+  const tags = [], no = () => {};
+  const tok = new Tokenizer({ sourceCodeLocationInfo: true }, {
+    onComment: no, onDoctype: no, onEndTag: no, onEof: no, onCharacter: no, onNullCharacter: no, onWhitespaceCharacter: no, onParseError: no,
+    onStartTag(t) {
+      tags.push(`${t.location.startOffset}${t.tagName}`);
+      tok.lastStartTagName = t.tagName;
+      if (t.tagName === 'script') tok.state = TokenizerMode.SCRIPT_DATA;
+    },
+  });
+  tok.write(html, true);
+  return tags.join(' ');
+}
+const pricelockStartTags = html => scanHtml(html).tags.map(t => `${t.start}${t.name}`).join(' ');
+// Returns { compared, disagreements: [first few bodies] } for a reader of start tags.
+function enumerate(read, depth) {
+  const out = { compared: 0, disagreements: [] };
+  (function go(s, d) {
+    if (d > 0) {
+      let mine = null;
+      try { mine = read(s); } catch { /* refused */ }
+      if (mine !== null) {
+        out.compared++;
+        if (mine !== parse5StartTags(s) && out.disagreements.length < 5) out.disagreements.push(s);
+      }
+    }
+    if (d < depth) for (const t of TOKENS) go(s + t, d + 1);
+  })('<script>', 0);
+  return out;
+}
+test(`every script body of up to ${DEPTH} tokens: pricelock's start tags equal parse5's`, () => {
+  const r = enumerate(pricelockStartTags, DEPTH);
+  assert.ok(r.compared > 50000, `compared ${r.compared}`);
+  assert.deepEqual(r.disagreements, []);
+});
+test('negative control: the enumeration reports a reader that does not follow script escapes', () => {
+  // Ends a script at the first "</script" — right in the data state, wrong inside "<!--<script>".
+  const naive = html => {
+    const out = [], re = /<([a-z]+)>/gi;
+    let m;
+    while ((m = re.exec(html))) {
+      out.push(`${m.index}${m[1].toLowerCase()}`);
+      if (m[1].toLowerCase() === 'script') { const e = html.toLowerCase().indexOf('</script', re.lastIndex); if (e < 0) break; re.lastIndex = e; }
+    }
+    return out.join(' ');
+  };
+  assert.notEqual(enumerate(naive, 4).disagreements.length, 0);
+});
+
