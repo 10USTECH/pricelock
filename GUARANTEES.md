@@ -11,18 +11,19 @@ a gate; this page says which is which.
 | `bake-prices --check` — the committed tree matches the catalog; no unread price-like markup (strict) | if you run it | yes, Node 22.0.0 / 22 / 24 / 26 | **yes** (status checks `parity (…)`) |
 | `node --test` — parity (visible == JSON-LD == snapshot, incl. currency) and every regression suite | if you run it | yes, same matrix | **yes** |
 | `npm audit --omit=dev` | if you run it | yes | **yes** (same job) |
-| `npm run test:differential` — the tag reader agrees with parse5 on every fixture and adversarial case (dev-only dependency) | after `npm ci` | yes, job `differential` | only if the owner adds it to the ruleset |
+| `npm run test:differential` — the tag reader agrees with parse5 on every fixture and adversarial case (dev-only dependency) | after `npm ci` | yes, job `differential` | **yes** (status check `differential`) |
 | `bake-prices --write` | yes — this is the only place prices change | never (CI does not write) | — |
 
 Nothing runs automatically on your machine: there is no pre-commit hook.
 
 ## The release gate
 
-There are no GitHub releases and no npm package. **A merge to `main` is the release.** From
-v1.9.0 each release is also tagged (`vX.Y.Z`) by the owner after the merge; consumers should
+There is no npm package. **A merge to `main` is the release.** From v1.9.0 the owner also tags
+each version (`vX.Y.Z`) and publishes a GitHub release after the merge; consumers should
 pin a tag or a commit SHA, not `main`. The `main` ruleset (active, default branch) requires:
 
-- a pull request (no direct push), with the three required status checks above passing on
+- a pull request (no direct push), with the five required status checks (`parity` on four Node
+  versions, and `differential`) passing on
   an up-to-date branch, reported by the GitHub Actions app — another app or a manual status
   cannot satisfy them;
 - no force-push and no deletion of `main`.

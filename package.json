@@ -1,7 +1,7 @@
 {
   "name": "pricelock",
   "version": "1.9.1",
-  "description": "Reference implementation: write catalog prices into a static site's HTML, keyed by catalog item id, with a committed snapshot and an offline three-way consistency check.",
+  "description": "Reference pattern and conformance checklist for static menu prices vs a POS catalog. Show-your-work, not a product.",
   "type": "module",
   "license": "MIT",
   "bin": {

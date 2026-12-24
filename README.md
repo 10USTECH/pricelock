@@ -1,29 +1,65 @@
 # pricelock
 
-**Write catalog prices into a static site's HTML when you run it — keyed by catalog item id, with a committed snapshot and an offline consistency check.**
-
-This is a reference implementation — *show-your-work*, not a product. It is the working example behind [**"What the all-in-one ordering platforms don't tell independent restaurants"**](https://10ustech.com/insights/restaurant-ordering-platform-lock-in) on the 10 US Tech Inc. Insights blog. Read that piece for the argument; read this repo for the mechanism.
-
-It runs on bundled demo data, with no credentials:
+**A reference pattern and conformance checklist for keeping static-site menu prices in sync with a point-of-sale catalog. Not a product.**
 
 ```bash
-node bin/bake-prices.mjs --check   # would baking from demo/catalog.json change the committed site?
-node --test                        # offline check: visible == JSON-LD == snapshot
+node bin/bake-prices.mjs --check   # does the site match the catalog file?
+node --test                        # offline: visible == JSON-LD == snapshot
 ```
 
-No install step, no runtime dependencies, no tokens, no database. (One **dev-only** dependency, `parse5`, is used by a separate differential test — `npm ci && npm run test:differential` — and by nothing under `bin/` or `lib/`; `node --test` does not need it.)
+Runs on bundled demo data: no install, no credentials, Node 22 or later.
 
-Node 22 or later (`engines` `>=22.0.0`; CI runs 22.0.0, 22, 24 and 26). **Using this from another repo? Pin a tag (`v1.9.0` onward) or a commit SHA, not `main`.**
+## The failure mode
 
-**What this repo is, and is not:** the baker reads a simplified menu-feed shape (below), never a vendor API directly. One adapter ships with it — `bin/square-to-feed.mjs`, which turns a Square location's catalog into that shape, read-only, token from the environment, testable offline. Other POS systems need an adapter of their own. The bundled demo catalog is a **demo fixture**, not a real menu.
+A restaurant's menu page is static HTML with prices typed into it. The prices it actually charges live in the point-of-sale (POS) catalog. Someone changes a price at the register, and nothing tells the page. Now the menu says one number and the POS says another, so either the restaurant eats the difference or the customer does. Search engines and AI assistants that read the page get the old number too.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  POS["POS catalog"] -->|"exported feed"| PL["pricelock<br/>bake-prices --write"]
+  PL --> HTML["Static HTML<br/>visible price + JSON-LD"]
+  PL --> SNAP["Price snapshot"]
+  HTML --> OFF{"Offline consistency check<br/>do the copies agree?"}
+  SNAP --> OFF
+  POS -->|"fresh feed"| DRIFT{"bake-prices --check<br/>does the site match the catalog?"}
+  HTML --> DRIFT
+```
+
+The two checks answer different questions. The offline check proves the copies agree with each other; it still passes after a POS price change. Only `--check` against a fresh feed catches that, and nothing here runs it on a schedule.
+
+## What this is
+
+- A worked example of one pattern: write catalog prices into committed HTML, keyed by catalog item id, and fail the build when they disagree.
+- A [conformance checklist](CONFORMANCE.md) you can put to any ordering platform, including this repo's own answers.
+- *Show-your-work*: the code, the tests, the audit records and the [known gaps](GUARANTEES.md) are all here to read.
+
+## What this is not
+
+- An npm package. It is not published to any registry.
+- A supported product. There is no support channel and no service commitment.
+- A community project.
+- A tool that tests other platforms for you. The code reads only the markup described below; the checklist is worked through by hand.
+
+## Evidence
+
+- **[v1.9.1 external-review fixes (PR #12)](https://github.com/10USTECH/pricelock/pull/12).** An AI assistant's review of the parsing and network code. Each claim was re-run before anything changed; the [audit record](docs/AUDIT-2026-12-05.md) lists the four findings that were fixed and the claims that did not hold.
+- **[The offline consistency check](test/parity.test.js).** Runs in [CI](.github/workflows/ci.yml) on every push and pull request. [`bin/check-parity.mjs`](bin/check-parity.mjs) is the same idea as a command for your own site.
+- **["What the all-in-one ordering platforms don't tell independent restaurants"](https://10ustech.com/insights/restaurant-ordering-platform-lock-in).** The companion Insights article. Read it for the argument; read this repo for the mechanism.
 
 ---
 
-## The problem: price drift
+## Before you reuse it
 
-A restaurant runs a fast static/Jamstack site *and* a point-of-sale system. The POS is the real source of prices. The static site has prices typed into HTML. The two drift apart the moment someone changes a price at the register — the site quietly shows yesterday's number, and so does every price a search engine or AI assistant reads out of the page.
+**Pin a tag (`v1.9.0` onward) or a commit SHA, not `main`.**
 
-The three obvious fixes each fail:
+No runtime dependencies, no tokens for the demo, no database. One **dev-only** dependency, `parse5`, is used by a separate differential test (`npm ci && npm run test:differential`) and by nothing under `bin/` or `lib/`; `node --test` does not need it. `engines` is `>=22.0.0`; CI runs 22.0.0, 22, 24 and 26.
+
+The baker reads a simplified menu-feed shape (below), never a vendor API directly. One adapter ships with it: `bin/square-to-feed.mjs`, which turns a Square location's catalog into that shape, read-only, token from the environment, testable offline. Other POS systems need an adapter of their own. The bundled demo catalog is a **demo fixture**, not a real menu.
+
+## Why the obvious fixes fail
+
+There are three, and each one fails:
 
 - **Edit the HTML by hand every time a price changes.** It doesn't scale, and it silently rots — nobody re-types a menu the day a price moves.
 - **Move onto an all-in-one ordering platform.** It ends the drift by taking the site, the SEO surface, and the customer relationship with it — the lock-in the Insights piece is about.
@@ -152,6 +188,7 @@ What that does **not** give you:
 | `test/square.test.js` | The Square adapter on a recorded-shape fixture: twins, location overrides, variations, variable pricing, skips, refusals, and an end-to-end bake. |
 | `docs/AUDIT-2026-10.md` | The first audit record: what was checked, what was reproduced, what was changed, what remains. |
 | `docs/AUDIT-2026-10-30.md` | The second (adversarial) audit record, against v1.3.0. |
+| `CONFORMANCE.md` | Six questions to put to any ordering platform, how to verify each, and this repo's own answers. |
 | `GUARANTEES.md` | What is checked locally, in CI, before release, and what can be bypassed — and what the tool does not guarantee. |
 | `test/fixtures/` | Neutral catalogs and pages for the two test files above. |
 | `.github/workflows/ci.yml` | Drift check + consistency check in CI; read-only token, actions pinned by SHA. |
